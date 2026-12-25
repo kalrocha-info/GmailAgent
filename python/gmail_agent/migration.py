@@ -22,15 +22,12 @@ TARGET_LABELS = [
     "05_COMPRAS",
     "06_NEWSLETTER",
     "07_PUBLICIDADE-PROMOCOES",
+    "08_LEARNING",
 ]
 
 ARCHIVE_TARGET_LABELS = {
     "01_PROFI/VAGAS",
     "02_FINANCEIRO/EM_ATRASO",
-    "04_NOTIFICACOES",
-    "05_COMPRAS",
-    "06_NEWSLETTER",
-    "07_PUBLICIDADE-PROMOCOES",
 }
 
 EXPLICIT_LABEL_MAPPING = {
@@ -94,6 +91,47 @@ EXPLICIT_SENDER_MAPPING = {
     "upwork.com": "01_PROFI/PROJETOS-PJ",
     "99freelas.com.br": "01_PROFI/PROJETOS-PJ",
     "alignerr.com": "01_PROFI/PROJETOS-PJ",
+    "doutorfinancas.pt": "06_NEWSLETTER",
+    "microsoftstore.microsoft.com": "06_NEWSLETTER",
+    "spotify.com": "06_NEWSLETTER",
+    "dailyremote.com": "01_PROFI/VAGAS",
+    "expressoemprego.pt": "01_PROFI/VAGAS",
+    "gupy.io": "01_PROFI/VAGAS",
+    "welcome@openrouter.ai": "06_NEWSLETTER",
+    "noreply@tm.openai.com": "04_NOTIFICACOES",
+    "todomundo@nubank.com.br": "07_PUBLICIDADE-PROMOCOES",
+    "ead@dio.me": "08_LEARNING",
+    "dio.me": "08_LEARNING",
+    "per@scrimba.com": "08_LEARNING",
+    "scrimba.com": "08_LEARNING",
+    "doutoresdoexcel.com.br": "08_LEARNING",
+    "recommendations@ted.com": "06_NEWSLETTER",
+    "ted.com": "06_NEWSLETTER",
+    "mail2.reclameaqui.com.br": "06_NEWSLETTER",
+    "contato@pagoufacil.com.br": "07_PUBLICIDADE-PROMOCOES",
+    "pagoufacil.com.br": "07_PUBLICIDADE-PROMOCOES",
+    "ae.care.a@mail.aliexpress.com": "07_PUBLICIDADE-PROMOCOES",
+    "notice@info.aliexpress.com": "05_COMPRAS",
+    "aliexpress.com": "05_COMPRAS",
+    "noreply-cloud-accounts@nvidia.com": "04_NOTIFICACOES",
+    "innovation@outsystems.com": "04_NOTIFICACOES",
+    "customer.service@booking.com": "04_NOTIFICACOES",
+    "toktok@info.glovoapp.com": "06_NEWSLETTER",
+    "diogomolina@diogomolina.com.br": "06_NEWSLETTER",
+    "no-reply@revolut.com": "07_PUBLICIDADE-PROMOCOES",
+    "noreply@universo.pt": "07_PUBLICIDADE-PROMOCOES",
+    "faleconosco@solucx.com.br": "04_NOTIFICACOES",
+    "info@at.gov.pt": "02_FINANCEIRO/CONTAS",
+    "digitalbanking@dominio.tr.com": "02_FINANCEIRO/CONTAS",
+    "caixavidaeprevidencia.com.br": "02_FINANCEIRO/CONTAS",
+    "no-reply@info.mercadolivre.com.br": "05_COMPRAS",
+    "naoresponda@amorsaude.com": "04_NOTIFICACOES",
+    "web@grupofb.es": "05_COMPRAS",
+    "express.medallia.eu": "04_NOTIFICACOES",
+    "messaging.metamail.com": "06_NEWSLETTER",
+    "geral@comparaja.pt": "06_NEWSLETTER",
+    "relacionamento@mail.c6bank.com.br": "06_NEWSLETTER",
+    "iefponline@iefp.pt": "01_PROFI/VAGAS",
     "sme": "01_PROFI/CANDIDATURAS",
     "vivo.com.br": "02_FINANCEIRO/CONTAS",
     "nubank.com.br": "02_FINANCEIRO/CONTAS",
@@ -122,16 +160,21 @@ EXPLICIT_SENDER_MAPPING = {
 }
 
 URGENT_TERMS = [
-    "urgente", "urgent", "alerta de segurança", "alerta de seguranca",
-    "security code", "verification code", "your code", "otp",
+    "alerta de segurança", "alerta de seguranca", "security alert",
+    "security code", "verification code", "código de verificação", "codigo de verificacao",
+    "código de login", "codigo de login", "your code", "otp",
     "access blocked", "acesso bloqueado", "novo dispositivo", "dispositivo autorizado",
-    "incumprimento", "payment failed", "failed payment",
-    "novo cadastro de dispositivo", "lembrar dos meus dados", "sign-in",
-    "login", "security alert", "verification",
-    "palavra-passe", "password reset", "reset password", "redefinição da palavra-passe",
+    "novo cadastro de dispositivo", "novo login", "new login", "new sign-in",
+    "atividade suspeita", "suspicious activity",
+    "acesso não reconhecido", "acesso nao reconhecido",
+    "acesso não autorizado", "acesso nao autorizado",
+    "unrecognized sign-in", "unrecognized login",
+    "houve um acesso à sua conta", "houve um acesso a sua conta",
+    "password reset", "reset password", "redefinição da palavra-passe", "redefinicao da palavra-passe",
+    "redefinição de senha", "redefinicao de senha", "recuperação de senha", "recuperacao de senha",
+    "senha foi alterada", "senha alterada", "password was changed", "password changed",
     "verify your device", "verify your location", "unknown device", "browser has been used",
-    "código de verificação", "codigo de verificacao", "please verify your device",
-    "a senha", "senha foi alterada", "password was changed", "password changed",
+    "please verify your device", "incumprimento", "payment failed", "failed payment",
 ]
 
 WORK_TERMS = [
@@ -288,18 +331,29 @@ def execute_reclassification_plan(
     gmail_service,
     report: dict[str, Any],
     limit: int,
+    protected_message_ids: set[str] | None = None,
+    dry_run: bool = False,
 ) -> dict[str, Any]:
     labels = report.get("labels", [])
     label_lookup = {label["id"]: label["name"] for label in labels}
     reverse_label_lookup = {label["name"]: label["id"] for label in labels}
     filter_rules = build_filter_rules(report)
-    ensure_agent_labels(gmail_service, reverse_label_lookup)
+    if not dry_run:
+        ensure_agent_labels(gmail_service, reverse_label_lookup)
 
+    protected = protected_message_ids or set()
     messages = report.get("messages", [])[:limit]
     changed = []
     skipped = []
 
     for message in messages:
+        if message.get("id") in protected:
+            skipped.append({
+                "message_id": message.get("id"),
+                "subject": message.get("subject"),
+                "reason": "correcao manual protegida",
+            })
+            continue
         plan = plan_message_reclassification(message, label_lookup, filter_rules=filter_rules)
         target_label = plan["target_label"]
         if not target_label:
@@ -353,6 +407,21 @@ def execute_reclassification_plan(
                 "message_id": message.get("id"),
                 "subject": message.get("subject"),
                 "reason": "nenhuma alteracao necessaria",
+            })
+            continue
+
+        if dry_run:
+            changed.append({
+                "message_id": message.get("id"),
+                "thread_id": message.get("threadId"),
+                "subject": message.get("subject"),
+                "from": message.get("from"),
+                "applied_target_label": target_label,
+                "added_label_ids": add_label_ids,
+                "removed_label_ids": remove_label_ids,
+                "removed_label_names": plan["remove_labels"] + conflicting_agent_labels,
+                "archived_from_inbox": target_label in ARCHIVE_TARGET_LABELS and "INBOX" in existing_label_names,
+                "dry_run": True,
             })
             continue
 
@@ -523,50 +592,74 @@ def infer_target_from_message(
     content_text = f"{content_without_labels} {labels_text}"
     text = f"{subject} {sender} {labels_text}"
 
-    if is_security_urgent(content_without_labels):
+    if is_security_urgent(content_without_labels, subject=subject, sender=sender):
         return "03_URGENTE"
 
     explicit_target = first_explicit_label_target(resolved_labels)
     if explicit_target:
         return explicit_target
 
-    # Sinais críticos do conteúdo prevalecem sobre regras aprendidas. Isso evita
-    # que uma correção antiga de remetente esconda uma cobrança ou restrição real.
-    if is_debt_or_credit_restriction(content_without_labels):
-        return "02_FINANCEIRO/EM_ATRASO"
+    if is_omniagentic_challenge(content_without_labels):
+        return "06_NEWSLETTER"
 
     sender_target = sender_based_target(sender, subject)
     if sender_target:
+        # Só eleva remetente financeiro (02_FINANCEIRO/CONTAS) para EM_ATRASO
+        # quando houver remetente elegível (não marketing) E expressão inequívoca.
+        if sender_target == "02_FINANCEIRO/CONTAS" and is_real_overdue_debt(sender, content_without_labels):
+            return "02_FINANCEIRO/EM_ATRASO"
         return sender_target
 
     linkedin_target = linkedin_newsletter_target(sender, content_text)
     if linkedin_target:
         return linkedin_target
 
+    # Aviso de débito/fatura real tem precedência sobre heurísticas genéricas de curso.
+    if contains_any(subject, ["aviso de débito", "aviso de debito", "fatura fechada", "fatura disponível", "fatura disponivel"]):
+        return "02_FINANCEIRO/CONTAS"
+
+    # Cursos e formação vão para 08_LEARNING mesmo mencionando vagas/carreira.
+    if is_learning_content(content_without_labels):
+        return "08_LEARNING"
+
+    if is_job_blast(content_without_labels, sender=sender, subject=subject):
+        return "01_PROFI/VAGAS"
+
+    # EM_ATRASO exige remetente de banco/cobrança/órgão fiscal E dívida vencida inequívoca.
+    if is_real_overdue_debt(sender, content_without_labels):
+        return "02_FINANCEIRO/EM_ATRASO"
+
     filter_target = filter_based_target(message, filter_rules or [])
+    if filter_target:
+        # Evita que filtros legados do Gmail reintroduzam falsos positivos.
+        if filter_target == "02_FINANCEIRO/EM_ATRASO" and not is_real_overdue_debt(sender, content_without_labels):
+            filter_target = None
+        elif filter_target == "01_PROFI/VAGAS" and not is_job_blast(content_without_labels, sender=sender, subject=subject):
+            filter_target = None
+        elif filter_target == "03_URGENTE" and not (is_security_urgent(content_without_labels, subject=subject, sender=sender) or "gov.br" in sender):
+            filter_target = None
+        elif filter_target == "02_FINANCEIRO/CONTAS" and (is_marketing_sender(sender) or not is_real_financial_bill(sender, content_without_labels)):
+            filter_target = None
     if filter_target:
         return filter_target
 
-    if contains_any(content_without_labels, URGENT_TERMS):
+    if contains_any(content_without_labels, URGENT_TERMS) and not is_job_alert_sender(sender):
         return "03_URGENTE"
 
-    if is_job_blast(content_without_labels):
-        return "01_PROFI/VAGAS"
-
-    work_target = infer_work_target(content_without_labels)
+    work_target = infer_work_target(content_without_labels, sender=sender, subject=subject)
     if work_target:
         return work_target
 
-    if is_commercial_promotion(content_without_labels):
-        return "07_PUBLICIDADE-PROMOCOES"
-
     if is_course_promotion(content_without_labels):
+        return "08_LEARNING"
+
+    if is_commercial_promotion(content_without_labels):
         return "07_PUBLICIDADE-PROMOCOES"
 
     if is_technical_newsletter(content_without_labels):
         return "06_NEWSLETTER"
 
-    if contains_any(content_without_labels, FINANCIAL_TERMS):
+    if is_real_financial_bill(sender, content_without_labels):
         return "02_FINANCEIRO/CONTAS"
     if contains_any(content_without_labels, PROMO_TERMS):
         return "07_PUBLICIDADE-PROMOCOES"
@@ -832,9 +925,23 @@ def sender_based_target(sender: str, subject: str) -> str | None:
         if sender_domain in LEARNED_DOMAIN_MAPPING:
             return LEARNED_DOMAIN_MAPPING[sender_domain]
 
-    for needle, target in EXPLICIT_SENDER_MAPPING.items():
+    if "omniagentic" in subject_lower:
+        return "06_NEWSLETTER"
+
+    for needle, target in sorted(EXPLICIT_SENDER_MAPPING.items(), key=lambda item: -len(item[0])):
         if needle in sender_lower:
-            if target.startswith("01_PROFI") and contains_any(subject_lower, ["code", "security", "login", "verification", "otp", "sign-in"]):
+            if target.startswith("01_PROFI") and contains_any(
+                subject_lower,
+                [
+                    "security code", "verification code", "login code", "your code",
+                    "código de verificação", "codigo de verificacao",
+                    "código de login", "codigo de login",
+                    "alerta de segurança", "alerta de seguranca", "security alert",
+                    "password reset", "reset password", "redefinição de senha", "redefinicao de senha",
+                    "código de acesso", "codigo de acesso", "recuperares o acesso", "recuperar o acesso",
+                    "security key", "passkey", "otp", "sign-in", "novo login", "new login", "new sign-in",
+                ],
+            ):
                 return "03_URGENTE"
             return target
 
@@ -855,36 +962,27 @@ def linkedin_newsletter_target(sender: str, text: str) -> str | None:
 
 
 FINANCIAL_TERMS = [
-    "financeiro", "fatura", "faturas", "pix", "boleto", "boletos",
-    "compra", "compras", "mercadopago",
-    "picpay", "amazon", "gestão", "gestao", "cartão", "cartão de crédito",
-    "cartao", "cartao de credito", "oney", "bank", "banco",
-    "débito automático", "debito automatico", "parcela", "parcelas",
-    "recibo", "recibos", "wise",
+    "fatura", "faturas", "fatura fechada", "fechou",
+    "boleto", "boletos", "pix", "recibo", "recibos",
+    "extrato", "débito automático", "debito automatico",
+    "aviso de débito", "aviso de debito", "iuc", "autoridade tributária", "autoridade tributaria",
+    "comprovante", "comprovativo", "nota fiscal",
     "transferência bancária", "transferencia bancaria",
-    "transferência", "transferencia", "pagamento", "pagamentos",
-    "pagável", "fechou", "fatura fechada",
+    "pagamento efetuado", "pagamento confirmado", "pagamento recebido",
+    "parcela", "parcelas", "vencimento",
+    "cartão de crédito", "cartao de credito",
 ]
 
 
 DEBT_TERMS = [
     "cpf negativado",
     "cpf irregular",
-    "status do cpf",
-    "consulta cpf",
-    "score",
     "serasa",
     "spc",
     "scpc",
-    "boa vista",
-    "boavista",
     "inadimplência",
     "inadimplencia",
     "inadimplente",
-    "dívida",
-    "divida",
-    "dívidas",
-    "dividas",
     "débito em aberto",
     "debito em aberto",
     "débito em cpf",
@@ -895,9 +993,6 @@ DEBT_TERMS = [
     "ainda não recebemos o pagamento",
     "ainda nao recebemos o pagamento",
     "em atraso",
-    "atraso",
-    "atrasada",
-    "atrasado",
     "incumprimento",
     "negativação",
     "negativacao",
@@ -905,16 +1000,6 @@ DEBT_TERMS = [
     "restricao no cpf",
     "restrições no cpf",
     "restricoes no cpf",
-    "regularize",
-    "regularização",
-    "regularizacao",
-    "renegociação",
-    "renegociacao",
-    "renegociar",
-    "negociar",
-    "negocie",
-    "negociação",
-    "negociacao",
     "proposta de renegociação",
     "proposta de renegociacao",
     "propostas de renegociação",
@@ -945,17 +1030,12 @@ DEBT_TERMS = [
     "negociar todas as pendencias do cartao",
     "fatura em atraso",
     "fatura atrasada",
-    "parcelar fatura",
-    "parcelamento de fatura",
-    "fatura parcelada",
     "pagamento de cartão em atraso",
     "pagamento de cartao em atraso",
     "pagamento do cartão em atraso",
     "pagamento do cartao em atraso",
     "empréstimo em atraso",
     "emprestimo em atraso",
-    "pagamento do seu empréstimo",
-    "pagamento do seu emprestimo",
     "parcelas em atraso",
     "parcelas atrasadas",
     "empresa de cobrança",
@@ -967,12 +1047,7 @@ DEBT_TERMS = [
     "crédito em atraso",
     "credito em atraso",
     "limpe seu nome",
-    "nome limpo",
     "nome sujo",
-    "cobrança",
-    "cobranca",
-    "cobranças",
-    "cobrancas",
     "pendência financeira",
     "pendencia financeira",
     "pendências financeiras",
@@ -985,11 +1060,94 @@ DEBT_TERMS = [
 ]
 
 
+MARKETING_LOCAL_PREFIXES = (
+    "todomundo@",
+    "welcome@",
+    "news@",
+    "promo@",
+    "promocoes@",
+    "ofertas@",
+    "newsletter@",
+    "marketing@",
+    "novidades@",
+    "contato@",
+    "recommendations@",
+)
+
+DEBT_ELIGIBLE_SENDER_NEEDLES = (
+    "oney.pt", "acordocerto.com.br", "scpc.com.br", "serasa.com.br",
+    "spcbrasil.org.br", "boavistaservicos.com.br",
+    "itau.com.br", "bradesco.com.br", "santander.com.br", "nubank.com.br",
+    "bb.com.br", "caixa.gov.br", "caixa.gov", "bancointer.com.br",
+    "picpay.com", "mercadopago.com", "wise.com", "vivo.com.br",
+    "gov.br", "portaldasfinancas.gov.pt", "financas.gov.pt",
+    "seg-social.pt", "receita.fazenda.gov.br",
+    "cobranca", "cobrança", "recuperacao", "recuperação",
+)
+
+JOB_ALERT_SENDER_NEEDLES = (
+    "indeed.com", "jobalert.indeed.com", "jobs-noreply@linkedin.com",
+    "jobalerts-noreply@linkedin.com", "jobrapidoalert.com",
+    "infojobs.com.br", "glassdoor.com", "dailyremote.com",
+    "expressoemprego.pt", "gupy.io", "iefp.pt",
+)
+
+JOB_SUBJECT_TERMS = [
+    "vaga", "vagas", "home office", "está contratando", "esta contratando",
+    "hiring", "we are hiring", "join our team", "career opportunities",
+    "oportunidade de emprego", "job alert", "new jobs", "nova vaga",
+]
+
+LEARNING_TERMS = [
+    "bolsa de estudo", "aprender a construir", "become a better developer",
+    "live events", "python rpa", "udemy", "academy", "bootcamp",
+    "curso", "cursos", "formação", "formacao", "imersão", "imersao",
+    "dev studio", "hotmart", "acesso vitalício", "acesso vitalicio",
+    "bônus surpresa", "bonus surpresa", "trilha de aprendizado",
+    "certificado de conclusão", "certificado de conclusao", "scrimba", "doutores do excel",
+]
+
+
+def is_marketing_sender(sender: str) -> bool:
+    sender_email = parseaddr(sender or "")[1].strip().lower()
+    if not sender_email:
+        return False
+    return sender_email.startswith(MARKETING_LOCAL_PREFIXES)
+
+
+def is_debt_or_collection_sender(sender: str) -> bool:
+    sender_lower = (sender or "").lower()
+    return any(needle in sender_lower for needle in DEBT_ELIGIBLE_SENDER_NEEDLES)
+
+
 def is_debt_or_credit_restriction(text: str) -> bool:
     return contains_any(text, DEBT_TERMS)
 
 
-def infer_work_target(text: str) -> str | None:
+def is_real_overdue_debt(sender: str, text: str) -> bool:
+    if is_marketing_sender(sender):
+        return False
+    if not is_debt_or_collection_sender(sender):
+        return False
+    return is_debt_or_credit_restriction(text)
+
+
+def is_real_financial_bill(sender: str, text: str) -> bool:
+    if is_marketing_sender(sender):
+        return False
+    return contains_any(text, FINANCIAL_TERMS)
+
+
+def is_job_alert_sender(sender: str) -> bool:
+    sender_lower = (sender or "").lower()
+    return any(needle in sender_lower for needle in JOB_ALERT_SENDER_NEEDLES)
+
+
+def is_learning_content(text: str) -> bool:
+    return contains_any(text, LEARNING_TERMS)
+
+
+def infer_work_target(text: str, sender: str = "", subject: str = "") -> str | None:
     if contains_any(
         text,
         [
@@ -1000,7 +1158,6 @@ def infer_work_target(text: str) -> str | None:
             "we've received your application",
             "recebemos sua candidatura",
             "retorno da sua candidatura",
-            "candidate",
             "recruiter",
             "candidatura",
             "candidaturas",
@@ -1013,11 +1170,11 @@ def infer_work_target(text: str) -> str | None:
         ],
     ):
         return "01_PROFI/CANDIDATURAS"
-    if contains_any(text, ["upwork", "99freelas", "proposal", "freelance", "brief", "projeto", "cliente", "proposta", "convite para projeto"]):
+    if contains_any(text, ["upwork", "99freelas", "proposal update", "freelance", "convite para projeto", "project invitation"]):
         return "01_PROFI/PROJETOS-PJ"
-    if contains_any(text, ["alignerr", "cliente pj", "pj", "prestação de serviço", "prestacao de servico", "sme careers", "empresa cliente"]):
+    if contains_any(text, ["alignerr", "cliente pj", "prestação de serviço", "prestacao de servico", "sme careers"]):
         return "01_PROFI/PROJETOS-PJ"
-    if contains_any(text, WORK_TERMS):
+    if is_job_alert_sender(sender) or contains_any(subject or text, JOB_SUBJECT_TERMS):
         return "01_PROFI/VAGAS"
     return None
 
@@ -1040,15 +1197,49 @@ def is_commercial_promotion(text: str) -> bool:
     return contains_any(text, COMMERCIAL_PROMO_TERMS)
 
 
-def is_security_urgent(text: str) -> bool:
+def is_security_urgent(text: str, subject: str = "", sender: str = "") -> bool:
     security_terms = [
-        "verification code", "security code", "código de verificação",
-        "codigo de verificacao", "verify your device", "please verify your device",
+        "verification code", "security code", "login code",
+        "código de verificação", "codigo de verificacao",
+        "código de login", "codigo de login",
+        "código de acesso", "codigo de acesso",
+        "código de confirmação de início de sessão", "codigo de confirmacao de inicio de sessao",
+        "verify your device", "please verify your device",
         "verify your location", "unknown device", "browser has been used",
-        "código de login", "codigo de login", "otp", "password reset", "reset password",
-        "redefinição da palavra-passe", "novo cadastro de dispositivo", "security alert",
+        "otp", "password reset", "reset password",
+        "redefinição da palavra-passe", "redefinicao da palavra-passe",
+        "redefinição de senha", "redefinicao de senha",
+        "recuperação de senha", "recuperacao de senha",
+        "recuperares o acesso", "recuperar o acesso", "recover access",
+        "security key", "passkey", "chave de segurança", "chave de seguranca",
+        "novo cadastro de dispositivo", "novo dispositivo", "dispositivo autorizado",
+        "security alert", "alerta de segurança", "alerta de seguranca",
+        "senha alterada", "senha foi alterada", "password changed", "password was changed",
+        "atividade suspeita", "suspicious activity",
+        "novo login", "new login", "new sign-in",
+        "fez login recentemente", "signed in recently",
+        "acesso não reconhecido", "acesso nao reconhecido",
+        "acesso não autorizado", "acesso nao autorizado",
+        "unrecognized sign-in", "unrecognized login",
+        "houve um acesso à sua conta", "houve um acesso a sua conta",
+        "acesso bloqueado", "access blocked",
     ]
-    return contains_any(text, security_terms)
+    subject_lower = (subject or "").lower()
+    # Alertas de vaga e confirmações de registo/evento podem citar termos de segurança
+    # no rodapé/descrição; neles, só é urgente se o alerta estiver no próprio assunto.
+    is_event_reg = "thank you for registering" in subject_lower or "obrigado por se inscrever" in subject_lower
+    target_text = subject_lower if (is_job_alert_sender(sender) or is_event_reg) else text
+    if contains_any(target_text, security_terms):
+        return True
+    if re.search(r"\bsenha\b.{0,40}\b(?:foi\s+)?alterada\b", target_text):
+        return True
+    if re.search(r"\bpassword\b.{0,40}\b(?:was\s+)?changed\b", target_text):
+        return True
+    return False
+
+
+def is_omniagentic_challenge(text: str) -> bool:
+    return "omniagentic" in text
 
 
 def is_technical_newsletter(text: str) -> bool:
@@ -1060,15 +1251,12 @@ def is_technical_newsletter(text: str) -> bool:
     return contains_any(text, newsletter_terms)
 
 
-def is_job_blast(text: str) -> bool:
-    job_terms = [
-        "vaga", "vagas", "home office", "oportunidades", "candidate-se",
-        "está contratando", "esta contratando", "job", "jobs",
-        "career opportunities", "oportunidade", "oportunidade de emprego",
-        "hiring", "we are hiring", "join our team", "work with us",
-        "recruiting", "recruitment",
-    ]
-    return contains_any(text, job_terms)
+def is_job_blast(text: str, sender: str = "", subject: str = "") -> bool:
+    if sender and is_job_alert_sender(sender):
+        return True
+    if subject:
+        return contains_any(subject.lower(), JOB_SUBJECT_TERMS)
+    return contains_any(text, JOB_SUBJECT_TERMS)
 
 
 def _api_modify_with_retry(

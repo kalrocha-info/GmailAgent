@@ -30,37 +30,49 @@ def analyze_workspace(
     label_ids: list[str] | None = None,
     include_filters: bool = True,
     include_contacts: bool = True,
+    labels: list[dict[str, Any]] | None = None,
+    filters: list[dict[str, Any]] | None = None,
+    existing_messages_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> dict[str, Any]:
     logger.info(
         "Iniciando análise: max_messages=%d, query=%r, label_ids=%r",
         max_messages, query, label_ids,
     )
-    labels = fetch_labels(gmail_service)
-    filters = fetch_filters(gmail_service) if include_filters else []
-    messages = fetch_messages(gmail_service, max_messages, query=query, label_ids=label_ids)
+    loaded_labels = labels if labels is not None else fetch_labels(gmail_service)
+    if filters is not None:
+        loaded_filters = filters
+    else:
+        loaded_filters = fetch_filters(gmail_service) if include_filters else []
+    messages = fetch_messages(
+        gmail_service,
+        max_messages,
+        query=query,
+        label_ids=label_ids,
+        existing_messages_by_id=existing_messages_by_id,
+    )
     contacts = fetch_contacts(people_service, config.contact_page_size) if include_contacts else []
 
     label_usage = count_label_usage(messages)
-    label_lookup = {label["id"]: label["name"] for label in labels}
+    label_lookup = {label["id"]: label["name"] for label in loaded_labels}
     resolved_label_usage = resolve_label_usage(label_usage, label_lookup)
-    label_analysis = analyze_labels(labels, label_usage)
-    filter_analysis = analyze_filters(filters, label_lookup)
+    label_analysis = analyze_labels(loaded_labels, label_usage)
+    filter_analysis = analyze_filters(loaded_filters, label_lookup)
     proposed_structure = build_proposed_structure(label_analysis, filter_analysis)
 
     logger.info(
         "Análise concluída: %d mensagens, %d labels, %d filtros, %d contatos",
-        len(messages), len(labels), len(filters), len(contacts),
+        len(messages), len(loaded_labels), len(loaded_filters), len(contacts),
     )
 
     return {
         "summary": {
             "messages_sampled": len(messages),
-            "labels_total": len(labels),
-            "filters_total": len(filters),
+            "labels_total": len(loaded_labels),
+            "filters_total": len(loaded_filters),
             "contacts_total": len(contacts),
         },
-        "labels": labels,
-        "filters": filters,
+        "labels": loaded_labels,
+        "filters": loaded_filters,
         "contacts": contacts,
         "messages": messages,
         "label_usage": dict(sorted(label_usage.items(), key=lambda item: (-item[1], item[0]))),
@@ -68,7 +80,7 @@ def analyze_workspace(
         "label_analysis": label_analysis,
         "filter_analysis": filter_analysis,
         "proposed_structure": proposed_structure,
-        "recommendations": build_recommendations(labels, filters, label_usage, label_analysis, filter_analysis),
+        "recommendations": build_recommendations(loaded_labels, loaded_filters, label_usage, label_analysis, filter_analysis),
     }
 
 
@@ -156,9 +168,11 @@ def fetch_messages(
     max_messages: int,
     query: str | None = None,
     label_ids: list[str] | None = None,
+    existing_messages_by_id: dict[str, dict[str, Any]] | None = None,
 ) -> list[dict[str, Any]]:
     page_token = None
     collected = []
+    cache = existing_messages_by_id or {}
 
     while len(collected) < max_messages:
         kwargs = {
@@ -177,6 +191,12 @@ def fetch_messages(
         )
 
         for message in response.get("messages", []):
+            mid = message.get("id")
+            if mid and mid in cache:
+                collected.append(cache[mid])
+                if len(collected) >= max_messages:
+                    break
+                continue
             try:
                 full = _api_call_with_retry(
                     lambda mid=message["id"]: gmail_service.users().messages().get(

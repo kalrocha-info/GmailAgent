@@ -1,4 +1,4 @@
-$ErrorActionPreference = "Stop"
+﻿$ErrorActionPreference = "Stop"
 
 $projectRoot = Split-Path -Parent $MyInvocation.MyCommand.Path
 $pythonModuleRoot = Join-Path $projectRoot "python"
@@ -9,11 +9,11 @@ $heartbeatPath = Join-Path $stateDir "maintain-recent-heartbeat.json"
 $maintainScript = Join-Path $projectRoot "run-maintain-recent.ps1"
 $scheduledTaskNames = @("GmailAgent Maintain", "\GmailAgent Maintain")
 $pythonCandidates = @(
-    "C:\Python313\python.exe",
+    (Join-Path $projectRoot ".venv\Scripts\python.exe"),
+    "C:\Python314\python.exe",
     "C:\Users\kalro\AppData\Local\Programs\Python\Python314\python.exe",
     "C:\Users\kalro\AppData\Local\Programs\Python\Python313\python.exe",
-    "C:\Users\kalro\AppData\Local\Programs\Python\Python312\python.exe",
-    (Join-Path $projectRoot ".venv\Scripts\python.exe")
+    "C:\Users\kalro\AppData\Local\Programs\Python\Python312\python.exe"
 )
 
 function Write-Section {
@@ -165,12 +165,10 @@ if (($null -ne $heartbeat) -and ($heartbeat.status -eq "reauth_required")) {
 
 if ((-not (Test-Path $tokenPath)) -and (Confirm-Step "Deseja executar o agente agora para reautenticar e/ou manter emails recentes?")) {
     Write-Section "Execucao Manual"
-    $env:GMAIL_AGENT_INTERACTIVE_REAUTH = "1"
-    Run-CommandSafe -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $maintainScript) -Label "run-maintain-recent.ps1"
+    Run-CommandSafe -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $maintainScript, "-InteractiveReauth") -Label "run-maintain-recent.ps1"
 } elseif (Confirm-Step "Deseja executar uma rodada manual do maintain-recent agora?") {
     Write-Section "Execucao Manual"
-    $env:GMAIL_AGENT_INTERACTIVE_REAUTH = "1"
-    Run-CommandSafe -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $maintainScript) -Label "run-maintain-recent.ps1"
+    Run-CommandSafe -FilePath "powershell.exe" -ArgumentList @("-NoProfile", "-ExecutionPolicy", "Bypass", "-File", $maintainScript, "-InteractiveReauth") -Label "run-maintain-recent.ps1"
 }
 
 if (($null -ne $taskStatusText) -and (Confirm-Step "Deseja disparar a tarefa agendada agora para teste?")) {

@@ -85,9 +85,10 @@ gmail-agent maintain-recent --limit 300 --recent-days 7 --learning-days 14
 
 Esse comando:
 - revisa emails recentes
-- aplica labels `AGENTE/...` nos que ainda nao estiverem organizados
-- aprende com as labels `AGENTE/...` que voce aplicou manualmente
-- salva o aprendizado em `state/learned-rules.json`
+- aplica etiquetas atuais (`01_PROFI/*`, `02_FINANCEIRO/*`, `03_URGENTE`, `04_NOTIFICACOES`, `05_COMPRAS`, `06_NEWSLETTER`, `07_PUBLICIDADE-PROMOCOES`) nos que ainda nao estiverem organizados
+- aprende quando voce **remove a etiqueta aplicada pelo agente** e **aplica outra etiqueta oficial** na mesma mensagem (janela de 14 dias)
+- protege mensagens corrigidas manualmente para nao desfazer sua decisao
+- salva decisoes, correcoes e regras aprendidas em `state/learned-rules.json`
 
 ## Saidas
 

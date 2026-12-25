@@ -12,6 +12,7 @@ from .commands import (
     run_cleanup_dry_run,
     run_cleanup_labels,
     run_health_check,
+    run_housekeeping,
     run_maintain_recent,
     run_migrate_profi_labels,
     run_reclassify,
@@ -171,7 +172,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="Remove filtros existentes antes de criar os novos.",
     )
 
-    maintain_recent = subparsers.add_parser("maintain-recent", help="Classifica emails recentes e aprende com labels AGENTE aplicadas manualmente.")
+    maintain_recent = subparsers.add_parser("maintain-recent", help="Classifica emails recentes e aprende com correcoes manuais nas etiquetas atuais.")
     maintain_recent.add_argument(
         "--limit",
         type=int,
@@ -190,6 +191,22 @@ def build_parser() -> argparse.ArgumentParser:
         default=14,
         help="Janela de dias usada para aprender com suas decisoes manuais.",
     )
+    maintain_recent.add_argument(
+        "--dry-run",
+        action="store_true",
+        default=False,
+        help="Simula classificacao e retencao de 24h sem alterar mensagens nem arquivos de estado.",
+    )
+    housekeeping = subparsers.add_parser(
+        "housekeeping",
+        help="Mostra ou aplica rotacao de log e retencao de relatorios locais.",
+    )
+    housekeeping.add_argument(
+        "--apply",
+        action="store_true",
+        default=False,
+        help="Aplica a rotacao e limpeza (sem esta flag roda apenas em modo simulacao).",
+    )
     return parser
 
 
@@ -204,9 +221,9 @@ def main() -> int:
 
     try:
         if args.command == "health-check":
-            result = run_health_check()
+            ok, result = run_health_check()
             print(result, flush=True)
-            return 0
+            return 0 if ok else 1
 
         if args.command == "analyze":
             json_path, md_path = run_analyze(max_messages=args.max_messages)
@@ -267,9 +284,14 @@ def main() -> int:
                     limit=args.limit,
                     recent_days=args.recent_days,
                     learning_days=args.learning_days,
+                    dry_run=args.dry_run,
                 ),
                 flush=True,
             )
+            return 0
+
+        if args.command == "housekeeping":
+            print(run_housekeeping(apply=args.apply), flush=True)
             return 0
 
         parser.error("Comando invalido.")

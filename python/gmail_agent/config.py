@@ -12,6 +12,13 @@ class AppConfig:
     reports_dir: Path
     state_dir: Path
     learning_rules_file: Path
+    inbox_retention_file: Path
+    inbox_retention_hours: float = 24.0
+    inbox_exempt_labels: frozenset[str] = frozenset()
+    log_max_mb: float = 10.0
+    log_keep_backups: int = 5
+    reports_retention_days: int = 30
+    reports_max_files: int = 200
     gmail_page_size: int = 100
     contact_page_size: int = 200
 
@@ -32,4 +39,11 @@ def load_config() -> AppConfig:
         reports_dir=project_root / "reports",
         state_dir=project_root / "state",
         learning_rules_file=project_root / "state" / "learned-rules.json",
+        inbox_retention_file=project_root / "state" / "inbox-retention.json",
+        inbox_retention_hours=24.0,
+        inbox_exempt_labels=frozenset(),
+        log_max_mb=10.0,
+        log_keep_backups=5,
+        reports_retention_days=30,
+        reports_max_files=200,
     )

@@ -28,7 +28,7 @@ class _ModifyRecorder:
 
 class ArchivePolicyTests(unittest.TestCase):
     def test_overdue_financial_messages_are_archive_targets(self) -> None:
-        self.assertIn("02_FINANCEIRO/EM_ATRASO", ARCHIVE_TARGET_LABELS)
+        self.assertEqual(ARCHIVE_TARGET_LABELS, {"02_FINANCEIRO/EM_ATRASO", "01_PROFI/VAGAS"})
 
     def test_overdue_financial_filters_skip_the_inbox(self) -> None:
         overdue_actions = [
@@ -39,6 +39,20 @@ class ArchivePolicyTests(unittest.TestCase):
 
         self.assertTrue(overdue_actions)
         self.assertTrue(all(actions.get("shouldArchive") == "true" for actions in overdue_actions))
+
+    def test_jobs_filters_skip_the_inbox_and_other_labels_stay_for_24h(self) -> None:
+        specs = build_filter_specs()
+        vagas_actions = [actions for _, actions in specs if actions.get("label") == "01_PROFI/VAGAS"]
+        other_actions = [
+            actions
+            for _, actions in specs
+            if actions.get("label") in {"04_NOTIFICACOES", "05_COMPRAS", "06_NEWSLETTER", "07_PUBLICIDADE-PROMOCOES"}
+        ]
+
+        self.assertTrue(vagas_actions)
+        self.assertTrue(all(actions.get("shouldArchive") == "true" for actions in vagas_actions))
+        self.assertTrue(other_actions)
+        self.assertTrue(all(actions.get("shouldArchive") != "true" for actions in other_actions))
 
     def test_stale_urgent_message_stays_in_inbox(self) -> None:
         gmail = _ModifyRecorder()
@@ -63,10 +77,10 @@ class ArchivePolicyTests(unittest.TestCase):
         report = {
             "labels": [
                 {"id": "INBOX", "name": "INBOX"},
-                {"id": "newsletter", "name": "06_NEWSLETTER"},
+                {"id": "vagas", "name": "01_PROFI/VAGAS"},
             ],
             "messages": [
-                {"id": "m2", "subject": "Newsletter", "labelIds": ["INBOX", "newsletter"]},
+                {"id": "m2", "subject": "Nova vaga", "labelIds": ["INBOX", "vagas"]},
             ],
         }
 

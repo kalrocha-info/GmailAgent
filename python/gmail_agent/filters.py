@@ -259,13 +259,20 @@ def _generate_linkedin_newsletter_filters(specs: list[tuple[dict[str, str], dict
     job_query = " OR ".join(f'"{term}"' if " " in term else term for term in job_terms)
     sender = "newsletters-noreply@linkedin.com"
 
+    vagas_actions = {"label": "01_PROFI/VAGAS"}
+    if "01_PROFI/VAGAS" in ARCHIVE_TARGET_LABELS:
+        vagas_actions["shouldArchive"] = "true"
+    news_actions = {"label": "06_NEWSLETTER"}
+    if "06_NEWSLETTER" in ARCHIVE_TARGET_LABELS:
+        news_actions["shouldArchive"] = "true"
+
     specs.append((
         {"from": sender, "hasTheWord": job_query},
-        {"label": "01_PROFI/VAGAS", "shouldArchive": "true"},
+        vagas_actions,
     ))
     specs.append((
         {"from": sender, "doesNotHaveTheWord": job_query},
-        {"label": "06_NEWSLETTER", "shouldArchive": "true"},
+        news_actions,
     ))
 
 

@@ -1,3 +1,7 @@
+﻿param(
+    [switch]$InteractiveReauth
+)
+
 $ErrorActionPreference = "Stop"
 if ($null -ne (Get-Variable -Name PSNativeCommandUseErrorActionPreference -ErrorAction SilentlyContinue)) {
     $PSNativeCommandUseErrorActionPreference = $false
@@ -10,16 +14,19 @@ $logPath = Join-Path $stateDir "maintain-recent.log"
 $heartbeatPath = Join-Path $stateDir "maintain-recent-heartbeat.json"
 $lockPath = Join-Path $stateDir "maintain-recent.lock"
 $pythonCandidates = @(
-    "C:\Python313\python.exe",
+	(Join-Path $projectRoot ".venv\Scripts\python.exe"),
+    "C:\Python314\python.exe",
     "C:\Users\kalro\AppData\Local\Programs\Python\Python314\python.exe",
     "C:\Users\kalro\AppData\Local\Programs\Python\Python313\python.exe",
-    "C:\Users\kalro\AppData\Local\Programs\Python\Python312\python.exe",
-    (Join-Path $projectRoot ".venv\Scripts\python.exe")
+    "C:\Users\kalro\AppData\Local\Programs\Python\Python312\python.exe"
+    
 )
 $pythonArgs = @("-u", "-m", "gmail_agent.cli", "maintain-recent", "--limit", "300", "--recent-days", "60", "--learning-days", "14")
 $timeoutSeconds = 1500
 $staleLockMinutes = 120
 $tempLogRetentionDays = 7
+$logMaxMB = 10
+$logKeepBackups = 5
 
 if (-not (Test-Path $stateDir)) {
     New-Item -ItemType Directory -Path $stateDir | Out-Null
@@ -109,7 +116,23 @@ function Get-FileContentSafe {
     return ""
 }
 
+function Rotate-MainLog {
+    if (-not (Test-Path $logPath)) { return }
+    $maxBytes = [int64]$logMaxMB * 1MB
+    $item = Get-Item -LiteralPath $logPath -ErrorAction SilentlyContinue
+    if ($null -eq $item -or $item.Length -le $maxBytes) { return }
+
+    $stamp = Get-Date -Format "yyyyMMdd-HHmmss"
+    $backupPath = "$logPath.$stamp"
+    Move-Item -LiteralPath $logPath -Destination $backupPath -Force
+
+    $backups = Get-ChildItem -Path $stateDir -Filter "maintain-recent.log.*" -File -ErrorAction SilentlyContinue |
+        Sort-Object LastWriteTime -Descending
+    $backups | Select-Object -Skip $logKeepBackups | Remove-Item -Force -ErrorAction SilentlyContinue
+}
+
 Clear-OldTempLogs
+Rotate-MainLog
 
 try {
     # --- Verificar lock ---
@@ -143,11 +166,16 @@ try {
 
     # Garantir que o pacote local python/gmail_agent seja resolvido
     $env:PYTHONPATH = $pythonModuleRoot
-    $env:GMAIL_AGENT_INTERACTIVE_REAUTH = "1"
+    if ($InteractiveReauth) {
+        $env:GMAIL_AGENT_INTERACTIVE_REAUTH = "1"
+    } else {
+        $env:GMAIL_AGENT_INTERACTIVE_REAUTH = "0"
+    }
     Write-Log "PYTHONPATH: $env:PYTHONPATH"
+    Write-Log "GMAIL_AGENT_INTERACTIVE_REAUTH: $env:GMAIL_AGENT_INTERACTIVE_REAUTH"
 
-    # --- Executar processo síncrono com Start-Process; evita Start-Job e erros nativos do PowerShell ---
-    Write-Log "Executando processo diretamente via PowerShell."
+    # --- Executar processo com Start-Process e timeout real ---
+    Write-Log "Executando processo diretamente via PowerShell (timeout: ${timeoutSeconds}s)."
     Write-Heartbeat -Status "running" -Message "Process started."
 
     $proc = Start-Process -FilePath $pythonPath `
@@ -155,9 +183,30 @@ try {
         -WorkingDirectory $projectRoot `
         -NoNewWindow `
         -PassThru `
-        -Wait `
         -RedirectStandardOutput $stdoutPath `
         -RedirectStandardError $stderrPath
+
+    $null = $proc.Handle
+    $deadline = (Get-Date).AddSeconds($timeoutSeconds)
+    $timedOut = $false
+    while (-not $proc.HasExited) {
+        if ((Get-Date) -ge $deadline) {
+            $timedOut = $true
+            break
+        }
+        Start-Sleep -Milliseconds 500
+        $proc.Refresh()
+    }
+    if ($timedOut) {
+        Write-Log "ERRO: maintain-recent excedeu o timeout de ${timeoutSeconds}s; encerrando processo PID $($proc.Id)."
+        Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+        Append-FileToLog -FilePath $stdoutPath -Label "STDOUT (timeout)"
+        Append-FileToLog -FilePath $stderrPath -Label "STDERR (timeout)"
+        Write-Heartbeat -Status "timeout" -Message "maintain-recent excedeu timeout de ${timeoutSeconds}s." -ExitCode 124
+        exit 124
+    }
+    $proc.WaitForExit()
+    $proc.Refresh()
 
     $stdoutContent = Get-FileContentSafe -FilePath $stdoutPath
     $stderrContent = Get-FileContentSafe -FilePath $stderrPath

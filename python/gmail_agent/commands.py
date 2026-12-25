@@ -16,20 +16,32 @@ from .autopilot import (
 from .config import load_config
 from .cleanup import build_label_cleanup_plan, execute_label_cleanup_plan
 from .google_clients import build_all_services, build_gmail_service
-from .inventory import analyze_workspace
-from .learning import rebuild_learning_state, save_learning_state
+from .housekeeping import apply_reports_retention, rotate_log_file
+from .inventory import analyze_workspace, fetch_filters, fetch_labels
+from .learning import (
+    get_protected_message_ids,
+    load_learning_state,
+    rebuild_learning_state,
+    record_agent_decisions,
+    save_learning_state,
+)
 from .migration import (
     apply_learning_state,
-    archive_stale_inbox_messages,
     build_reclassification_plan,
     execute_reclassification_plan,
 )
 from .reporting import ensure_reports_dir, utc_stamp, write_json, write_markdown
+from .retention import (
+    apply_inbox_retention,
+    load_retention_state,
+    register_classified_messages,
+    save_retention_state,
+)
 
 logger = logging.getLogger(__name__)
 
 
-def run_health_check() -> str:
+def run_health_check() -> tuple[bool, str]:
     """Verifica se o token OAuth está válido e a conexão à API Gmail funciona."""
     config = load_config()
     logger.info("Iniciando health check...")
@@ -45,11 +57,11 @@ def run_health_check() -> str:
             f"   Token: válido"
         )
         logger.info("Health check OK: %s (%d mensagens)", email, total)
-        return result
+        return True, result
     except Exception as exc:
         result = f"❌ Health check FALHOU: {exc}"
         logger.error("Health check falhou: %s", exc)
-        return result
+        return False, result
 
 
 def run_analyze(max_messages: int) -> tuple[Path, Path]:
@@ -354,107 +366,169 @@ def run_cleanup_labels(limit: int | None) -> str:
     return f"Relatorios gerados:\n- {json_path}\n- {md_path}"
 
 
-def run_maintain_recent(limit: int, recent_days: int, learning_days: int) -> str:
+def run_housekeeping(apply: bool = False) -> str:
+    """Simula (padrão) ou aplica rotação de log e retenção de relatórios."""
+    config = load_config()
+    dry_run = not apply
+    log_result = rotate_log_file(
+        config.state_dir / "maintain-recent.log",
+        max_mb=config.log_max_mb,
+        keep_backups=config.log_keep_backups,
+        dry_run=dry_run,
+    )
+    reports_result = apply_reports_retention(
+        config.reports_dir,
+        retention_days=config.reports_retention_days,
+        max_files=config.reports_max_files,
+        dry_run=dry_run,
+    )
+    mode = "APLICADO" if apply else "SIMULACAO (nada foi apagado)"
+    lines = [
+        f"Housekeeping [{mode}]",
+        f"- Log: {log_result['log_path']} ({log_result['size_mb']} MB, limite {log_result['max_mb']} MB, precisa rotacao={log_result['needs_rotation']}, backups a remover={len(log_result['backups_to_delete'])})",
+        f"- Relatorios: {reports_result['total_files']} ficheiros ({reports_result['total_mb']} MB) | manter={reports_result['keep_count']} | remover={reports_result['delete_count']} ({reports_result['delete_mb']} MB) [retencao={reports_result['retention_days']}d, max={reports_result['max_files']}]",
+    ]
+    if dry_run and reports_result["to_delete"]:
+        sample = reports_result["to_delete"][:5]
+        lines.append("- Amostra do que sairia:")
+        for item in sample:
+            lines.append(f"  - {Path(item['path']).name} ({item['reason']})")
+    return "\n".join(lines)
+
+
+def run_maintain_recent(
+    limit: int,
+    recent_days: int,
+    learning_days: int,
+    dry_run: bool = False,
+) -> str:
     config = load_config()
     ensure_reports_dir(config.reports_dir)
     config.state_dir.mkdir(parents=True, exist_ok=True)
     logger.info(
-        "run_maintain_recent: limit=%d, recent_days=%d, learning_days=%d",
-        limit, recent_days, learning_days,
+        "run_maintain_recent: limit=%d, recent_days=%d, learning_days=%d, dry_run=%s",
+        limit, recent_days, learning_days, dry_run,
     )
     gmail_service = build_gmail_service(config)
 
-    learning_report = analyze_workspace(
-        gmail_service=gmail_service,
-        people_service=None,
-        config=config,
-        max_messages=1000,
-        query=f"newer_than:{learning_days}d",
-        include_filters=False,
-        include_contacts=False,
-    )
-    learning_state = rebuild_learning_state(learning_report)
-    save_learning_state(config.learning_rules_file, learning_state)
-    apply_learning_state(learning_state)
+    # Carrega labels e filtros uma única vez e reutiliza em todas as etapas.
+    shared_labels = fetch_labels(gmail_service)
+    shared_filters = fetch_filters(gmail_service)
 
+    # Carrega a caixa de entrada uma única vez: serve para priorização e retenção de 24h.
+    retention_limit = max(limit * 3, 1000)
     inbox_report = analyze_workspace(
         gmail_service=gmail_service,
         people_service=None,
         config=config,
-        max_messages=limit,
-        query=f"in:inbox newer_than:{recent_days}d",
-        include_filters=True,
+        max_messages=retention_limit,
+        query="in:inbox",
+        include_filters=False,
         include_contacts=False,
+        labels=shared_labels,
+        filters=shared_filters,
     )
-    recent_report = inbox_report
-
     inbox_messages = inbox_report.get("messages", [])
-    if len(inbox_messages) < limit:
-        overflow_report = analyze_workspace(
-            gmail_service=gmail_service,
-            people_service=None,
-            config=config,
-            max_messages=limit,
-            query=f"newer_than:{recent_days}d",
-            include_filters=True,
-            include_contacts=False,
-        )
-        merged_messages = []
-        seen_ids = set()
-        for message in inbox_messages + overflow_report.get("messages", []):
-            message_id = message.get("id")
-            if not message_id or message_id in seen_ids:
-                continue
-            seen_ids.add(message_id)
-            merged_messages.append(message)
-            if len(merged_messages) >= limit:
-                break
-        recent_report = {
-            **overflow_report,
-            "messages": merged_messages,
-            "summary": {
-                **overflow_report.get("summary", {}),
-                "messages_sampled": len(merged_messages),
-            },
-        }
+    message_cache = {m["id"]: m for m in inbox_messages if m.get("id")}
+
+    # Uma única consulta temporal cobre aprendizagem e overflow (quando recent_days > learning_days).
+    window_days = max(learning_days, recent_days)
+    window_max = max(1000, limit)
+    window_report = analyze_workspace(
+        gmail_service=gmail_service,
+        people_service=None,
+        config=config,
+        max_messages=window_max,
+        query=f"newer_than:{window_days}d",
+        include_filters=False,
+        include_contacts=False,
+        labels=shared_labels,
+        filters=shared_filters,
+        existing_messages_by_id=message_cache,
+    )
+    window_messages = window_report.get("messages", [])
+
+    learning_report = {
+        **window_report,
+        "messages": window_messages[:1000],
+    }
+    previous_learning_state = load_learning_state(config.learning_rules_file)
+    learning_state = rebuild_learning_state(
+        learning_report,
+        previous_state=previous_learning_state,
+        learning_days=learning_days,
+    )
+    if not dry_run:
+        save_learning_state(config.learning_rules_file, learning_state)
+    apply_learning_state(learning_state)
+
+    merged_messages = []
+    seen_ids = set()
+    for message in inbox_messages + window_messages:
+        message_id = message.get("id")
+        if not message_id or message_id in seen_ids:
+            continue
+        seen_ids.add(message_id)
+        merged_messages.append(message)
+        if len(merged_messages) >= limit:
+            break
+    recent_report = {
+        **window_report,
+        "messages": merged_messages,
+        "summary": {
+            **window_report.get("summary", {}),
+            "messages_sampled": len(merged_messages),
+        },
+    }
 
     result = execute_reclassification_plan(
         gmail_service=gmail_service,
         report=recent_report,
         limit=limit,
+        protected_message_ids=get_protected_message_ids(learning_state),
+        dry_run=dry_run,
     )
-    stale_limit = max(limit * 3, 1000)
-    stale_report = analyze_workspace(
+    if not dry_run:
+        record_agent_decisions(learning_state, result.get("changed", []))
+        save_learning_state(config.learning_rules_file, learning_state)
+
+    retention_state = load_retention_state(config.inbox_retention_file)
+    register_classified_messages(retention_state, result.get("changed", []))
+    retention_result = apply_inbox_retention(
         gmail_service=gmail_service,
-        people_service=None,
-        config=config,
-        max_messages=stale_limit,
-        query=f"older_than:2d newer_than:{recent_days}d in:inbox -is:unread",
-        include_filters=False,
-        include_contacts=False,
+        report=inbox_report,
+        state=retention_state,
+        retention_hours=config.inbox_retention_hours,
+        exempt_labels=config.inbox_exempt_labels,
+        authoritative_inbox=len(inbox_messages) < retention_limit,
+        dry_run=dry_run,
     )
-    stale_cleanup = archive_stale_inbox_messages(
-        gmail_service=gmail_service,
-        report=stale_report,
-        limit=stale_limit,
-    )
+    if not dry_run:
+        save_retention_state(config.inbox_retention_file, retention_state)
+
     payload = {
+        "dry_run": dry_run,
         "summary": result.get("summary", {}),
-        "stale_cleanup_summary": stale_cleanup.get("summary", {}),
+        "inbox_retention_summary": retention_result.get("summary", {}),
+        "inbox_retention_file": str(config.inbox_retention_file),
+        "stale_cleanup_summary": retention_result.get("summary", {}),
         "learning_summary": learning_state.get("summary", {}),
         "learning_rules_file": str(config.learning_rules_file),
         "changed": result.get("changed", []),
         "skipped": result.get("skipped", []),
-        "stale_archived": stale_cleanup.get("archived", []),
-        "stale_skipped": stale_cleanup.get("skipped", []),
+        "inbox_retention_archived": retention_result.get("archived", []),
+        "inbox_retention_counting": retention_result.get("counting", []),
+        "stale_archived": retention_result.get("archived", []),
+        "stale_skipped": retention_result.get("exempt", []),
     }
 
     stamp = utc_stamp()
-    json_path = config.reports_dir / f"maintain-recent-{stamp}.json"
-    md_path = config.reports_dir / f"maintain-recent-{stamp}.md"
+    prefix = "maintain-recent-dry-run" if dry_run else "maintain-recent"
+    json_path = config.reports_dir / f"{prefix}-{stamp}.json"
+    md_path = config.reports_dir / f"{prefix}-{stamp}.md"
     write_json(json_path, payload)
     write_markdown(md_path, _render_maintain_recent_result(payload, recent_days, learning_days))
-    return f"Relatorios gerados:\n- {json_path}\n- {md_path}\n- {config.learning_rules_file}"
+    return f"Relatorios gerados:\n- {json_path}\n- {md_path}\n- {config.learning_rules_file}\n- {config.inbox_retention_file}"
 
 
 def run_autopilot_plan() -> str:
@@ -826,14 +900,16 @@ def _render_migrate_profi_labels_result(payload: dict) -> str:
 
 def _render_maintain_recent_result(payload: dict, recent_days: int, learning_days: int) -> str:
     summary = payload.get("summary", {})
-    stale_summary = payload.get("stale_cleanup_summary", {})
+    retention_summary = payload.get("inbox_retention_summary") or payload.get("stale_cleanup_summary", {})
     learning_summary = payload.get("learning_summary", {})
     changed = payload.get("changed", [])
     skipped = payload.get("skipped", [])
-    stale_archived = payload.get("stale_archived", [])
+    archived = payload.get("inbox_retention_archived") or payload.get("stale_archived", [])
+    retention_hours = retention_summary.get("retention_hours", 24)
 
+    title = "# Simulacao (DRY RUN) - Manutencao de Emails Recentes" if payload.get("dry_run") else "# Manutencao de Emails Recentes"
     lines = [
-        "# Manutencao de Emails Recentes",
+        title,
         "",
         f"- Janela de manutencao: ultimos {recent_days} dia(s)",
         f"- Janela de aprendizado: ultimos {learning_days} dia(s)",
@@ -841,12 +917,13 @@ def _render_maintain_recent_result(payload: dict, recent_days: int, learning_day
         f"- Mensagens alteradas: {summary.get('messages_changed', 0)}",
         f"- Mensagens ignoradas: {summary.get('messages_skipped', 0)}",
         f"- Regras derivadas de filtros consideradas: {summary.get('filter_rules_considered', 0)}",
-        f"- Mensagens lidas com 2+ dias arquivadas da inbox: {stale_summary.get('messages_archived', 0)}",
+        f"- Regra de retencao da inbox ({retention_hours}h): {retention_summary.get('messages_archived', 0)} arquivadas, {retention_summary.get('messages_counting', 0)} em contagem (<{retention_hours}h na caixa), {retention_summary.get('messages_seeded', 0)} antigas iniciadas em contagem, {retention_summary.get('records_cleaned', 0)} registos limpos",
         "",
         "## Aprendizado aplicado",
         "",
         f"- Mensagens recentes consideradas para aprender: {learning_summary.get('messages_considered', 0)}",
         f"- Mensagens com label de classificacao aproveitadas como decisao manual: {learning_summary.get('messages_with_manual_agent_label', 0)}",
+        f"- Correcoes manuais ativas protegidas (ultimos {learning_days} dias): {learning_summary.get('manual_corrections', 0)}",
         f"- Regras por remetente aprendidas: {learning_summary.get('sender_rules', 0)}",
         f"- Regras por dominio aprendidas: {learning_summary.get('domain_rules', 0)}",
         "",
@@ -871,15 +948,15 @@ def _render_maintain_recent_result(payload: dict, recent_days: int, learning_day
     else:
         lines.append("- Nenhuma mensagem foi ignorada.")
 
-    lines.extend(["", "## Amostra de arquivamento tardio da inbox", ""])
-    if stale_archived:
-        for item in stale_archived[:20]:
-            labels = ", ".join(item.get("kept_labels", [])) or "nenhuma"
+    lines.extend(["", f"## Amostra de arquivamento pela regra de {retention_hours}h", ""])
+    if archived:
+        for item in archived[:20]:
+            label = item.get("label") or (", ".join(item.get("kept_labels", [])) or "nenhuma")
             lines.append(
-                f"- `{item['subject'] or 'Sem assunto'}` -> arquivada da inbox; mantidas `{labels}`"
+                f"- `{item['subject'] or 'Sem assunto'}` | etiqueta `{label}` -> arquivada da inbox"
             )
     else:
-        lines.append("- Nenhuma mensagem lida com 2+ dias precisou sair da inbox nesta execucao.")
+        lines.append(f"- Nenhuma mensagem ultrapassou {retention_hours}h na caixa de entrada nesta execucao.")
 
     return "\n".join(lines) + "\n"
 
