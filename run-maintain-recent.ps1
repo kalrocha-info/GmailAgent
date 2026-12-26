@@ -21,7 +21,7 @@ $pythonCandidates = @(
     "C:\Users\kalro\AppData\Local\Programs\Python\Python312\python.exe"
     
 )
-$pythonArgs = @("-u", "-m", "gmail_agent.cli", "maintain-recent", "--limit", "300", "--recent-days", "60", "--learning-days", "14")
+$pythonArgs = @("-u", "-m", "gmail_agent.cli", "maintain-recent", "--limit", "300", "--recent-days", "7", "--learning-days", "14")
 $timeoutSeconds = 1500
 $staleLockMinutes = 120
 $tempLogRetentionDays = 7
